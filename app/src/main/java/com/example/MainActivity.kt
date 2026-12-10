@@ -277,7 +277,7 @@ private fun PcRemoteScreenHost(
             onBack = { viewModel.navigateTo(AppScreen.DASHBOARD) },
             onSwitchMode = viewModel::setRemoteViewMode,
             onDesktopClick = viewModel::sendDesktopClick,
-            onTrackpadMove = viewModel::onTrackpadMove,
+            onScreenCursorDrag = viewModel::onScreenCursorDrag,
             onTrackpadScroll = viewModel::onTrackpadScroll,
             onMouseButton = viewModel::sendMouseButton,
             onSendTypedText = viewModel::sendTypedText,

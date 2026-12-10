@@ -352,17 +352,35 @@ object PcApiClient {
     }
 
   /**
-   * Sends a mouse button click (left, right, or double-click) at the current cursor position.
+   * Sends a mouse button click (left, right, or double-click) at the visible cursor position.
    */
   suspend fun sendMouseButtonClick(
     settings: PcSettings,
     button: String = "left",
     doubleClick: Boolean = false,
+    xPixel: Int? = null,
+    yPixel: Int? = null,
+    normalizedX: Float? = null,
+    normalizedY: Float? = null,
   ): CommandResult =
     withContext(Dispatchers.IO) {
       val base = settings.baseUrl.trimEnd('/')
-      val url = "$base/click?button=$button&double=$doubleClick"
-      val jsonBody = """{"button":"$button","double":$doubleClick}"""
+      val url =
+        if (xPixel != null && yPixel != null && normalizedX != null && normalizedY != null) {
+          val nxStr = String.format(java.util.Locale.US, "%.4f", normalizedX.coerceIn(0f, 1f))
+          val nyStr = String.format(java.util.Locale.US, "%.4f", normalizedY.coerceIn(0f, 1f))
+          "$base/click?x=$xPixel&y=$yPixel&nx=$nxStr&ny=$nyStr&button=$button&double=$doubleClick"
+        } else {
+          "$base/click?button=$button&double=$doubleClick"
+        }
+      val jsonBody =
+        if (xPixel != null && yPixel != null && normalizedX != null && normalizedY != null) {
+          val nxStr = String.format(java.util.Locale.US, "%.4f", normalizedX.coerceIn(0f, 1f))
+          val nyStr = String.format(java.util.Locale.US, "%.4f", normalizedY.coerceIn(0f, 1f))
+          """{"x":$xPixel,"y":$yPixel,"nx":$nxStr,"ny":$nyStr,"button":"$button","double":$doubleClick}"""
+        } else {
+          """{"button":"$button","double":$doubleClick}"""
+        }
       val label =
         when {
           doubleClick -> "نقر مزدوج"

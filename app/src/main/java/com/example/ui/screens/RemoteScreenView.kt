@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -115,7 +116,7 @@ fun RemoteScreenView(
   onBack: () -> Unit,
   onSwitchMode: (RemoteViewMode) -> Unit,
   onDesktopClick: (normalizedX: Float, normalizedY: Float, isRightClick: Boolean) -> Unit,
-  onTrackpadMove: (Float, Float) -> Unit,
+  onScreenCursorDrag: (deltaNormX: Float, deltaNormY: Float, dxPixels: Float, dyPixels: Float) -> Unit,
   onTrackpadScroll: (Int) -> Unit,
   onMouseButton: (button: String, doubleClick: Boolean) -> Unit,
   onSendTypedText: (String) -> Unit,
@@ -185,7 +186,9 @@ fun RemoteScreenView(
             }
           }
 
-          if (uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM) {
+          if (uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM ||
+            uiState.remoteViewMode == RemoteViewMode.MOUSE_TOUCHPAD
+          ) {
             Surface(
               shape = RoundedCornerShape(10.dp),
               color =
@@ -262,43 +265,58 @@ fun RemoteScreenView(
       modifier = Modifier.weight(1f).fillMaxWidth(),
     ) {
       when (uiState.remoteViewMode) {
-        RemoteViewMode.SCREEN_STREAM -> {
-          InteractiveScreenStreamCanvas(
-            bitmap = uiState.currentFrame,
-            streamStatusMessage = uiState.streamStatusMessage,
-            streamUrl = uiState.settings.screenStreamUrl,
-            isRefreshingFrame = uiState.isRefreshingFrame,
-            tapMarker = uiState.tapMarker,
-            onDesktopClick = onDesktopClick,
-            onRefreshFrame = onRefreshFrame,
-            onSwitchToWebPanel = { onSwitchMode(RemoteViewMode.WEB_CONTROL_PANEL) },
-          )
-
-          androidx.compose.animation.AnimatedVisibility(
-            visible = uiState.showQuickMouseOverlay,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
-          ) {
-            QuickMouseOverlayCard(
-              onTrackpadMove = onTrackpadMove,
-              onMouseButton = onMouseButton,
-              onClose = onToggleQuickMouseOverlay,
-            )
-          }
-        }
+        RemoteViewMode.SCREEN_STREAM,
         RemoteViewMode.MOUSE_TOUCHPAD -> {
-          MouseControlPanel(
-            mouseSensitivity = uiState.mouseSensitivity,
-            isSendingText = uiState.isSendingText,
-            activeShortcut = uiState.activeShortcut,
-            onSensitivityChange = onSensitivityChange,
-            onTrackpadMove = onTrackpadMove,
-            onTrackpadScroll = onTrackpadScroll,
-            onMouseButton = onMouseButton,
-            onSendTypedText = onSendTypedText,
-            onSendShortcut = onSendShortcut,
-          )
+          val isMouseCursorActive =
+            uiState.remoteViewMode == RemoteViewMode.MOUSE_TOUCHPAD ||
+              uiState.showQuickMouseOverlay
+
+          Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              InteractiveScreenStreamCanvas(
+                bitmap = uiState.currentFrame,
+                streamStatusMessage = uiState.streamStatusMessage,
+                streamUrl = uiState.settings.screenStreamUrl,
+                isRefreshingFrame = uiState.isRefreshingFrame,
+                isMouseCursorActive = isMouseCursorActive,
+                cursorNormalizedX = uiState.cursorNormalizedX,
+                cursorNormalizedY = uiState.cursorNormalizedY,
+                tapMarker = uiState.tapMarker,
+                onDesktopClick = onDesktopClick,
+                onScreenCursorDrag = onScreenCursorDrag,
+                onRefreshFrame = onRefreshFrame,
+                onSwitchToWebPanel = { onSwitchMode(RemoteViewMode.WEB_CONTROL_PANEL) },
+              )
+
+              if (uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM) {
+                androidx.compose.animation.AnimatedVisibility(
+                  visible = uiState.showQuickMouseOverlay,
+                  enter = fadeIn(),
+                  exit = fadeOut(),
+                  modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                  QuickMouseOverlayCard(
+                    onMouseButton = onMouseButton,
+                    onTrackpadScroll = onTrackpadScroll,
+                    onClose = onToggleQuickMouseOverlay,
+                  )
+                }
+              }
+            }
+
+            if (uiState.remoteViewMode == RemoteViewMode.MOUSE_TOUCHPAD) {
+              MouseControlDock(
+                mouseSensitivity = uiState.mouseSensitivity,
+                isSendingText = uiState.isSendingText,
+                activeShortcut = uiState.activeShortcut,
+                onSensitivityChange = onSensitivityChange,
+                onTrackpadScroll = onTrackpadScroll,
+                onMouseButton = onMouseButton,
+                onSendTypedText = onSendTypedText,
+                onSendShortcut = onSendShortcut,
+              )
+            }
+          }
         }
         RemoteViewMode.WEB_CONTROL_PANEL -> {
           WebControlPanelView(
@@ -428,8 +446,12 @@ private fun InteractiveScreenStreamCanvas(
   streamStatusMessage: String?,
   streamUrl: String,
   isRefreshingFrame: Boolean,
+  isMouseCursorActive: Boolean,
+  cursorNormalizedX: Float,
+  cursorNormalizedY: Float,
   tapMarker: TapMarker?,
   onDesktopClick: (normalizedX: Float, normalizedY: Float, isRightClick: Boolean) -> Unit,
+  onScreenCursorDrag: (deltaNormX: Float, deltaNormY: Float, dxPixels: Float, dyPixels: Float) -> Unit,
   onRefreshFrame: () -> Unit,
   onSwitchToWebPanel: () -> Unit,
 ) {
@@ -452,117 +474,167 @@ private fun InteractiveScreenStreamCanvas(
       val bmpW = bitmap.width.toFloat().coerceAtLeast(1f)
       val bmpH = bitmap.height.toFloat().coerceAtLeast(1f)
 
-      Box(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .pointerInput(containerSize, bmpW, bmpH) {
-              detectTransformGestures { _, pan, zoom, _ ->
-                val newScale = (scale * zoom).coerceIn(1f, 4f)
-                scale = newScale
-                if (newScale <= 1.01f) {
-                  offsetX = 0f
-                  offsetY = 0f
-                } else {
-                  val maxPanX = (containerSize.width * (newScale - 1f)) / 2f
-                  val maxPanY = (containerSize.height * (newScale - 1f)) / 2f
-                  offsetX = (offsetX + pan.x).coerceIn(-maxPanX, maxPanX)
-                  offsetY = (offsetY + pan.y).coerceIn(-maxPanY, maxPanY)
-                }
-              }
-            }
-            .pointerInput(containerSize, bmpW, bmpH, scale, offsetX, offsetY) {
-              fun mapTapToDesktop(tapX: Float, tapY: Float): Pair<Float, Float>? {
-                if (containerSize.width <= 0 || containerSize.height <= 0) return null
-                val boxW = containerSize.width.toFloat()
-                val boxH = containerSize.height.toFloat()
-                val cx = boxW / 2f
-                val cy = boxH / 2f
-                val unscaledX = cx + (tapX - cx - offsetX) / scale
-                val unscaledY = cy + (tapY - cy - offsetY) / scale
-
-                val fitScale = min(boxW / bmpW, boxH / bmpH)
-                val renderedW = bmpW * fitScale
-                val renderedH = bmpH * fitScale
-                val left = (boxW - renderedW) / 2f
-                val top = (boxH - renderedH) / 2f
-
-                val normX = (unscaledX - left) / renderedW
-                val normY = (unscaledY - top) / renderedH
-                return if (normX in 0f..1f && normY in 0f..1f) {
-                  normX to normY
-                } else {
-                  null
-                }
-              }
-
-              detectTapGestures(
-                onTap = { tapOffset ->
-                  mapTapToDesktop(tapOffset.x, tapOffset.y)?.let { (nx, ny) ->
-                    onDesktopClick(nx, ny, false)
-                  }
-                },
-                onLongPress = { tapOffset ->
-                  mapTapToDesktop(tapOffset.x, tapOffset.y)?.let { (nx, ny) ->
-                    onDesktopClick(nx, ny, true)
-                  }
-                },
-              )
-            },
-        contentAlignment = Alignment.Center,
-      ) {
-        Image(
-          bitmap = imageBitmap,
-          contentDescription = "شاشة الكمبيوتر الحية",
-          contentScale = ContentScale.Fit,
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
           modifier =
             Modifier
               .fillMaxSize()
-              .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
-                translationY = offsetY
+              .pointerInput(containerSize, bmpW, bmpH, isMouseCursorActive, scale, offsetX, offsetY) {
+                if (isMouseCursorActive) {
+                  detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    if (containerSize.width > 0 && containerSize.height > 0) {
+                      val boxW = containerSize.width.toFloat()
+                      val boxH = containerSize.height.toFloat()
+                      val fitScale = min(boxW / bmpW, boxH / bmpH)
+                      val renderedW = (bmpW * fitScale * scale).coerceAtLeast(1f)
+                      val renderedH = (bmpH * fitScale * scale).coerceAtLeast(1f)
+                      onScreenCursorDrag(
+                        dragAmount.x / renderedW,
+                        dragAmount.y / renderedH,
+                        dragAmount.x,
+                        dragAmount.y,
+                      )
+                    }
+                  }
+                } else {
+                  detectTransformGestures { _, pan, zoom, _ ->
+                    val newScale = (scale * zoom).coerceIn(1f, 4f)
+                    scale = newScale
+                    if (newScale <= 1.01f) {
+                      offsetX = 0f
+                      offsetY = 0f
+                    } else {
+                      val maxPanX = (containerSize.width * (newScale - 1f)) / 2f
+                      val maxPanY = (containerSize.height * (newScale - 1f)) / 2f
+                      offsetX = (offsetX + pan.x).coerceIn(-maxPanX, maxPanX)
+                      offsetY = (offsetY + pan.y).coerceIn(-maxPanY, maxPanY)
+                    }
+                  }
+                }
+              }
+              .pointerInput(containerSize, bmpW, bmpH, scale, offsetX, offsetY) {
+                fun mapTapToDesktop(tapX: Float, tapY: Float): Pair<Float, Float>? {
+                  if (containerSize.width <= 0 || containerSize.height <= 0) return null
+                  val boxW = containerSize.width.toFloat()
+                  val boxH = containerSize.height.toFloat()
+                  val cx = boxW / 2f
+                  val cy = boxH / 2f
+                  val unscaledX = cx + (tapX - cx - offsetX) / scale
+                  val unscaledY = cy + (tapY - cy - offsetY) / scale
+
+                  val fitScale = min(boxW / bmpW, boxH / bmpH)
+                  val renderedW = bmpW * fitScale
+                  val renderedH = bmpH * fitScale
+                  val left = (boxW - renderedW) / 2f
+                  val top = (boxH - renderedH) / 2f
+
+                  val normX = (unscaledX - left) / renderedW
+                  val normY = (unscaledY - top) / renderedH
+                  return if (normX in 0f..1f && normY in 0f..1f) {
+                    normX to normY
+                  } else {
+                    null
+                  }
+                }
+
+                detectTapGestures(
+                  onTap = { tapOffset ->
+                    mapTapToDesktop(tapOffset.x, tapOffset.y)?.let { (nx, ny) ->
+                      onDesktopClick(nx, ny, false)
+                    }
+                  },
+                  onLongPress = { tapOffset ->
+                    mapTapToDesktop(tapOffset.x, tapOffset.y)?.let { (nx, ny) ->
+                      onDesktopClick(nx, ny, true)
+                    }
+                  },
+                )
               },
-        )
-
-        // Visual Click Crosshair Marker mapped to screen coordinates
-        if (tapMarker != null && containerSize.width > 0 && containerSize.height > 0) {
-          val boxW = containerSize.width.toFloat()
-          val boxH = containerSize.height.toFloat()
-          val fitScale = min(boxW / bmpW, boxH / bmpH)
-          val renderedW = bmpW * fitScale
-          val renderedH = bmpH * fitScale
-          val left = (boxW - renderedW) / 2f
-          val top = (boxH - renderedH) / 2f
-          val unscaledMarkerX = left + tapMarker.xFraction * renderedW
-          val unscaledMarkerY = top + tapMarker.yFraction * renderedH
-          val markerScreenX = boxW / 2f + (unscaledMarkerX - boxW / 2f) * scale + offsetX
-          val markerScreenY = boxH / 2f + (unscaledMarkerY - boxH / 2f) * scale + offsetY
-          val markerSizePx = with(density) { 36.dp.toPx() }
-
-          Box(
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            bitmap = imageBitmap,
+            contentDescription = "شاشة الكمبيوتر الحية",
+            contentScale = ContentScale.Fit,
             modifier =
               Modifier
-                .align(Alignment.TopStart)
-                .offset {
-                  IntOffset(
-                    x = (markerScreenX - markerSizePx / 2f).roundToInt(),
-                    y = (markerScreenY - markerSizePx / 2f).roundToInt(),
-                  )
-                }
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(
-                  if (tapMarker.isRightClick) AmberWarning.copy(alpha = 0.25f)
-                  else ElectricCyan.copy(alpha = 0.25f)
-                )
-                .border(
-                  2.dp,
-                  if (tapMarker.isRightClick) AmberWarning else ElectricCyan,
-                  CircleShape,
-                )
+                .fillMaxSize()
+                .graphicsLayer {
+                  scaleX = scale
+                  scaleY = scale
+                  translationX = offsetX
+                  translationY = offsetY
+                },
           )
+
+          // Visible Virtual Mouse Cursor drawn directly over the live PC screen
+          if (isMouseCursorActive && containerSize.width > 0 && containerSize.height > 0) {
+            val boxW = containerSize.width.toFloat()
+            val boxH = containerSize.height.toFloat()
+            val fitScale = min(boxW / bmpW, boxH / bmpH)
+            val renderedW = bmpW * fitScale
+            val renderedH = bmpH * fitScale
+            val left = (boxW - renderedW) / 2f
+            val top = (boxH - renderedH) / 2f
+            val unscaledCursorX = left + cursorNormalizedX * renderedW
+            val unscaledCursorY = top + cursorNormalizedY * renderedH
+            val cursorScreenX = boxW / 2f + (unscaledCursorX - boxW / 2f) * scale + offsetX
+            val cursorScreenY = boxH / 2f + (unscaledCursorY - boxH / 2f) * scale + offsetY
+            val tipOffsetPx = with(density) { 3.dp.toPx() }
+
+            DesktopMouseCursorPointer(
+              modifier =
+                Modifier
+                  .align(Alignment.TopStart)
+                  .offset {
+                    IntOffset(
+                      x = (cursorScreenX - tipOffsetPx).roundToInt(),
+                      y = (cursorScreenY - tipOffsetPx).roundToInt(),
+                    )
+                  }
+                  .testTag("desktop_mouse_cursor"),
+            )
+          }
+
+          // Visual Click Crosshair Marker mapped to screen coordinates
+          if (tapMarker != null && containerSize.width > 0 && containerSize.height > 0) {
+            val boxW = containerSize.width.toFloat()
+            val boxH = containerSize.height.toFloat()
+            val fitScale = min(boxW / bmpW, boxH / bmpH)
+            val renderedW = bmpW * fitScale
+            val renderedH = bmpH * fitScale
+            val left = (boxW - renderedW) / 2f
+            val top = (boxH - renderedH) / 2f
+            val unscaledMarkerX = left + tapMarker.xFraction * renderedW
+            val unscaledMarkerY = top + tapMarker.yFraction * renderedH
+            val markerScreenX = boxW / 2f + (unscaledMarkerX - boxW / 2f) * scale + offsetX
+            val markerScreenY = boxH / 2f + (unscaledMarkerY - boxH / 2f) * scale + offsetY
+            val markerSizePx = with(density) { 36.dp.toPx() }
+
+            Box(
+              modifier =
+                Modifier
+                  .align(Alignment.TopStart)
+                  .offset {
+                    IntOffset(
+                      x = (markerScreenX - markerSizePx / 2f).roundToInt(),
+                      y = (markerScreenY - markerSizePx / 2f).roundToInt(),
+                    )
+                  }
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (tapMarker.isRightClick) AmberWarning.copy(alpha = 0.25f)
+                    else ElectricCyan.copy(alpha = 0.25f)
+                  )
+                  .border(
+                    2.dp,
+                    if (tapMarker.isRightClick) AmberWarning else ElectricCyan,
+                    CircleShape,
+                  )
+            )
+          }
         }
       }
 
@@ -589,7 +661,9 @@ private fun InteractiveScreenStreamCanvas(
               modifier = Modifier.size(14.dp),
             )
             Text(
-              text = "انقر للضغط • اضغط مطولاً لليمين • اسحب للتكبير",
+              text =
+                if (isMouseCursorActive) "اسحب على الشاشة لتحريك الماوس • انقر للضغط"
+                else "انقر للضغط • اضغط مطولاً لليمين • اسحب للتكبير",
               style = MaterialTheme.typography.labelSmall,
               color = TextSecondary,
             )

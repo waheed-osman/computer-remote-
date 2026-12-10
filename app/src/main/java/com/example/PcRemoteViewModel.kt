@@ -64,6 +64,8 @@ data class PcRemoteUiState(
   val activeShortcut: PcShortcut? = null,
   val mouseSensitivity: Float = 1.8f,
   val showQuickMouseOverlay: Boolean = false,
+  val cursorNormalizedX: Float = 0.5f,
+  val cursorNormalizedY: Float = 0.5f,
   val isSendingText: Boolean = false,
   val tapMarker: TapMarker? = null,
   val feedback: ActionFeedback? = null,
@@ -98,13 +100,16 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
     refreshServerHealth()
   }
 
+  private fun shouldStreamScreen(screen: AppScreen, mode: RemoteViewMode): Boolean {
+    return screen == AppScreen.REMOTE_SCREEN &&
+      (mode == RemoteViewMode.SCREEN_STREAM || mode == RemoteViewMode.MOUSE_TOUCHPAD)
+  }
+
   fun navigateTo(screen: AppScreen) {
     _uiState.update { it.copy(currentScreen = screen) }
-    if (screen == AppScreen.REMOTE_SCREEN &&
-      _uiState.value.remoteViewMode == RemoteViewMode.SCREEN_STREAM
-    ) {
+    if (shouldStreamScreen(screen, _uiState.value.remoteViewMode)) {
       startScreenStream()
-    } else if (screen != AppScreen.REMOTE_SCREEN) {
+    } else {
       stopScreenStream()
     }
     if (screen == AppScreen.DASHBOARD) {
@@ -113,8 +118,14 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun openRemoteScreenInMode(mode: RemoteViewMode) {
-    _uiState.update { it.copy(remoteViewMode = mode, currentScreen = AppScreen.REMOTE_SCREEN) }
-    if (mode == RemoteViewMode.SCREEN_STREAM) {
+    _uiState.update {
+      it.copy(
+        remoteViewMode = mode,
+        currentScreen = AppScreen.REMOTE_SCREEN,
+        showQuickMouseOverlay = mode == RemoteViewMode.MOUSE_TOUCHPAD,
+      )
+    }
+    if (shouldStreamScreen(AppScreen.REMOTE_SCREEN, mode)) {
       startScreenStream()
     } else {
       stopScreenStream()
@@ -122,10 +133,13 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun setRemoteViewMode(mode: RemoteViewMode) {
-    _uiState.update { it.copy(remoteViewMode = mode) }
-    if (_uiState.value.currentScreen == AppScreen.REMOTE_SCREEN &&
-      mode == RemoteViewMode.SCREEN_STREAM
-    ) {
+    _uiState.update {
+      it.copy(
+        remoteViewMode = mode,
+        showQuickMouseOverlay = mode == RemoteViewMode.MOUSE_TOUCHPAD,
+      )
+    }
+    if (shouldStreamScreen(_uiState.value.currentScreen, mode)) {
       startScreenStream()
     } else {
       stopScreenStream()
@@ -287,6 +301,8 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
     tapMarkerJob?.cancel()
     _uiState.update {
       it.copy(
+        cursorNormalizedX = clampedX,
+        cursorNormalizedY = clampedY,
         tapMarker =
           TapMarker(
             xFraction = clampedX,
@@ -295,7 +311,7 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
             pixelY = pixelY,
             isRightClick = isRightClick,
             timestampMs = System.currentTimeMillis(),
-          )
+          ),
       )
     }
     tapMarkerJob =
@@ -319,6 +335,22 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
         showFeedback(result.message, false)
       }
     }
+  }
+
+  fun onScreenCursorDrag(
+    deltaNormX: Float,
+    deltaNormY: Float,
+    dxPixels: Float,
+    dyPixels: Float,
+  ) {
+    val speed = _uiState.value.mouseSensitivity
+    _uiState.update { state ->
+      state.copy(
+        cursorNormalizedX = (state.cursorNormalizedX + deltaNormX * speed).coerceIn(0f, 1f),
+        cursorNormalizedY = (state.cursorNormalizedY + deltaNormY * speed).coerceIn(0f, 1f),
+      )
+    }
+    onTrackpadMove(dxPixels, dyPixels)
   }
 
   fun onTrackpadMove(dxPixels: Float, dyPixels: Float) {
@@ -350,9 +382,46 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun sendMouseButton(button: String, doubleClick: Boolean = false) {
-    val settings = _uiState.value.settings
+    val state = _uiState.value
+    val nx = state.cursorNormalizedX.coerceIn(0f, 1f)
+    val ny = state.cursorNormalizedY.coerceIn(0f, 1f)
+    val frame = state.currentFrame
+    val targetWidth = frame?.width ?: state.settings.remoteScreenWidth
+    val targetHeight = frame?.height ?: state.settings.remoteScreenHeight
+    val pixelX = (nx * targetWidth).toInt().coerceIn(0, targetWidth)
+    val pixelY = (ny * targetHeight).toInt().coerceIn(0, targetHeight)
+
+    tapMarkerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        tapMarker =
+          TapMarker(
+            xFraction = nx,
+            yFraction = ny,
+            pixelX = pixelX,
+            pixelY = pixelY,
+            isRightClick = button == "right",
+            timestampMs = System.currentTimeMillis(),
+          )
+      )
+    }
+    tapMarkerJob =
+      viewModelScope.launch {
+        delay(1000L)
+        _uiState.update { it.copy(tapMarker = null) }
+      }
+
     viewModelScope.launch {
-      val result = PcApiClient.sendMouseButtonClick(settings, button, doubleClick)
+      val result =
+        PcApiClient.sendMouseButtonClick(
+          settings = state.settings,
+          button = button,
+          doubleClick = doubleClick,
+          xPixel = pixelX,
+          yPixel = pixelY,
+          normalizedX = nx,
+          normalizedY = ny,
+        )
       if (!result.success) {
         showFeedback(result.message, false)
       }
