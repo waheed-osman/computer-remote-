@@ -1,0 +1,6 @@
+{
+  "name": "PC Remote & Screen Control",
+  "description": "تطبيق أندرويد للتحكم الكامل في جهاز كمبيوتر يعمل بنظام Windows 11 عبر الشبكة المحلية مع Wake-on-LAN وبث الشاشة الحية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,347 @@
+package com.example
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+  DASHBOARD,
+  REMOTE_SCREEN,
+  SETTINGS,
+}
+
+enum class RemoteViewMode {
+  SCREEN_STREAM,
+  WEB_CONTROL_PANEL,
+}
+
+data class TapMarker(
+  val xFraction: Float,
+  val yFraction: Float,
+  val pixelX: Int,
+  val pixelY: Int,
+  val isRightClick: Boolean,
+  val timestampMs: Long,
+)
+
+data class ActionFeedback(
+  val id: Long = System.currentTimeMillis(),
+  val message: String,
+  val isSuccess: Boolean,
+)
+
+data class PcRemoteUiState(
+  val currentScreen: AppScreen = AppScreen.DASHBOARD,
+  val settings: PcSettings = PcSettings(),
+  val networkInfo: NetworkEnvironmentInfo =
+    NetworkEnvironmentInfo(
+      isLanConnected = false,
+      transportLabel = "جاري فحص الشبكة…",
+      localWifiIp = null,
+    ),
+  val isCheckingHealth: Boolean = false,
+  val isServerOnline: Boolean? = null,
+  val healthMessage: String = "اضغط على فحص الحالة للتحقق من اتصال السيرفر",
+  val latencyMs: Long? = null,
+  val isSendingWol: Boolean = false,
+  val isSendingShutdown: Boolean = false,
+  val showShutdownConfirmDialog: Boolean = false,
+  val remoteViewMode: RemoteViewMode = RemoteViewMode.SCREEN_STREAM,
+  val currentFrame: Bitmap? = null,
+  val isMjpegStream: Boolean = false,
+  val streamStatusMessage: String? = null,
+  val lastFrameTimestampMs: Long? = null,
+  val isRefreshingFrame: Boolean = false,
+  val activeShortcut: PcShortcut? = null,
+  val tapMarker: TapMarker? = null,
+  val feedback: ActionFeedback? = null,
+)
+
+class PcRemoteViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val preferencesManager = PreferencesManager(application)
+
+  private val _uiState =
+    MutableStateFlow(
+      PcRemoteUiState(
+        settings = preferencesManager.getCurrentSettings(),
+        networkInfo = PcApiClient.inspectNetworkEnvironment(application),
+      )
+    )
+  val uiState: StateFlow<PcRemoteUiState> = _uiState.asStateFlow()
+
+  private var streamJob: Job? = null
+  private var feedbackJob: Job? = null
+  private var tapMarkerJob: Job? = null
+
+  init {
+    viewModelScope.launch {
+      preferencesManager.settings.collect { latestSettings ->
+        _uiState.update { it.copy(settings = latestSettings) }
+      }
+    }
+    refreshServerHealth()
+  }
+
+  fun navigateTo(screen: AppScreen) {
+    _uiState.update { it.copy(currentScreen = screen) }
+    if (screen == AppScreen.REMOTE_SCREEN &&
+      _uiState.value.remoteViewMode == RemoteViewMode.SCREEN_STREAM
+    ) {
+      startScreenStream()
+    } else if (screen != AppScreen.REMOTE_SCREEN) {
+      stopScreenStream()
+    }
+    if (screen == AppScreen.DASHBOARD) {
+      refreshNetworkStatus()
+    }
+  }
+
+  fun setRemoteViewMode(mode: RemoteViewMode) {
+    _uiState.update { it.copy(remoteViewMode = mode) }
+    if (_uiState.value.currentScreen == AppScreen.REMOTE_SCREEN &&
+      mode == RemoteViewMode.SCREEN_STREAM
+    ) {
+      startScreenStream()
+    } else {
+      stopScreenStream()
+    }
+  }
+
+  fun refreshNetworkStatus() {
+    val netInfo = PcApiClient.inspectNetworkEnvironment(getApplication())
+    _uiState.update { it.copy(networkInfo = netInfo) }
+  }
+
+  fun refreshServerHealth() {
+    refreshNetworkStatus()
+    val currentSettings = _uiState.value.settings
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isCheckingHealth = true,
+          healthMessage = "جاري فحص السيرفر (${currentSettings.localIp}:${currentSettings.port})…",
+        )
+      }
+      val result = PcApiClient.checkServerHealth(currentSettings)
+      _uiState.update {
+        it.copy(
+          isCheckingHealth = false,
+          isServerOnline = result.isOnline,
+          healthMessage = result.message,
+          latencyMs = result.latencyMs,
+        )
+      }
+    }
+  }
+
+  fun sendWakeOnLan() {
+    val currentSettings = _uiState.value.settings
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSendingWol = true) }
+      val result =
+        WolHelper.sendWakeOnLan(
+          context = getApplication(),
+          macAddress = currentSettings.macAddress,
+          broadcastIp = currentSettings.broadcastIp,
+        )
+      _uiState.update { it.copy(isSendingWol = false) }
+      showFeedback(result.message, result.success)
+    }
+  }
+
+  fun requestShutdownConfirmation() {
+    _uiState.update { it.copy(showShutdownConfirmDialog = true) }
+  }
+
+  fun dismissShutdownConfirmation() {
+    _uiState.update { it.copy(showShutdownConfirmDialog = false) }
+  }
+
+  fun confirmShutdown() {
+    val currentSettings = _uiState.value.settings
+    _uiState.update {
+      it.copy(showShutdownConfirmDialog = false, isSendingShutdown = true)
+    }
+    viewModelScope.launch {
+      val result = PcApiClient.sendShutdownCommand(currentSettings)
+      _uiState.update {
+        it.copy(
+          isSendingShutdown = false,
+          isServerOnline = if (result.success) false else it.isServerOnline,
+        )
+      }
+      showFeedback(result.message, result.success)
+    }
+  }
+
+  fun startScreenStream() {
+    streamJob?.cancel()
+    val streamUrl = _uiState.value.settings.screenStreamUrl
+    streamJob =
+      viewModelScope.launch {
+        _uiState.update {
+          it.copy(streamStatusMessage = "جاري الاتصال ببث سطح المكتب…")
+        }
+        PcApiClient.observeScreenStream(streamUrl, pollIntervalMs = 550L).collect { frame ->
+          when (frame) {
+            is ScreenStreamFrame.Frame -> {
+              _uiState.update {
+                it.copy(
+                  currentFrame = frame.bitmap,
+                  isMjpegStream = frame.isMjpeg,
+                  lastFrameTimestampMs = frame.timestampMs,
+                  streamStatusMessage = null,
+                  isServerOnline = true,
+                )
+              }
+            }
+            is ScreenStreamFrame.Error -> {
+              _uiState.update {
+                it.copy(streamStatusMessage = frame.message)
+              }
+            }
+          }
+        }
+      }
+  }
+
+  fun stopScreenStream() {
+    streamJob?.cancel()
+    streamJob = null
+  }
+
+  fun refreshSingleFrame() {
+    val streamUrl = _uiState.value.settings.screenStreamUrl
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRefreshingFrame = true) }
+      val frameResult = PcApiClient.fetchSingleFrame(streamUrl)
+      frameResult
+        .onSuccess { bitmap ->
+          _uiState.update {
+            it.copy(
+              isRefreshingFrame = false,
+              currentFrame = bitmap,
+              lastFrameTimestampMs = System.currentTimeMillis(),
+              streamStatusMessage = null,
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isRefreshingFrame = false,
+              streamStatusMessage = err.localizedMessage ?: "تعذر تحديث الشاشة",
+            )
+          }
+        }
+    }
+  }
+
+  fun sendDesktopClick(
+    normalizedX: Float,
+    normalizedY: Float,
+    isRightClick: Boolean = false,
+  ) {
+    val clampedX = normalizedX.coerceIn(0f, 1f)
+    val clampedY = normalizedY.coerceIn(0f, 1f)
+    val frame = _uiState.value.currentFrame
+    val targetWidth = frame?.width ?: _uiState.value.settings.remoteScreenWidth
+    val targetHeight = frame?.height ?: _uiState.value.settings.remoteScreenHeight
+    val pixelX = (clampedX * targetWidth).toInt().coerceIn(0, targetWidth)
+    val pixelY = (clampedY * targetHeight).toInt().coerceIn(0, targetHeight)
+
+    tapMarkerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        tapMarker =
+          TapMarker(
+            xFraction = clampedX,
+            yFraction = clampedY,
+            pixelX = pixelX,
+            pixelY = pixelY,
+            isRightClick = isRightClick,
+            timestampMs = System.currentTimeMillis(),
+          )
+      )
+    }
+    tapMarkerJob =
+      viewModelScope.launch {
+        delay(1200L)
+        _uiState.update { it.copy(tapMarker = null) }
+      }
+
+    val currentSettings = _uiState.value.settings
+    viewModelScope.launch {
+      val result =
+        PcApiClient.sendMouseClick(
+          settings = currentSettings,
+          xPixel = pixelX,
+          yPixel = pixelY,
+          normalizedX = clampedX,
+          normalizedY = clampedY,
+          button = if (isRightClick) "right" else "left",
+        )
+      if (!result.success) {
+        showFeedback(result.message, false)
+      }
+    }
+  }
+
+  fun sendShortcut(shortcut: PcShortcut) {
+    val currentSettings = _uiState.value.settings
+    viewModelScope.launch {
+      _uiState.update { it.copy(activeShortcut = shortcut) }
+      val result = PcApiClient.sendShortcut(currentSettings, shortcut)
+      if (shortcut == PcShortcut.REFRESH_SCREEN &&
+        _uiState.value.remoteViewMode == RemoteViewMode.SCREEN_STREAM
+      ) {
+        refreshSingleFrame()
+      }
+      _uiState.update { it.copy(activeShortcut = null) }
+      showFeedback(result.message, result.success)
+    }
+  }
+
+  fun saveSettings(updatedSettings: PcSettings) {
+    preferencesManager.saveSettings(updatedSettings)
+    showFeedback("تم حفظ الإعدادات بنجاح", true)
+    refreshServerHealth()
+  }
+
+  fun resetDefaultSettings(): PcSettings {
+    val defaults = preferencesManager.resetToDefaults()
+    showFeedback("تمت استعادة الإعدادات الافتراضية", true)
+    return defaults
+  }
+
+  fun clearFeedback() {
+    feedbackJob?.cancel()
+    _uiState.update { it.copy(feedback = null) }
+  }
+
+  private fun showFeedback(message: String, isSuccess: Boolean) {
+    feedbackJob?.cancel()
+    _uiState.update {
+      it.copy(feedback = ActionFeedback(message = message, isSuccess = isSuccess))
+    }
+    feedbackJob =
+      viewModelScope.launch {
+        delay(4000L)
+        _uiState.update { it.copy(feedback = null) }
+      }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    stopScreenStream()
+  }
+}
