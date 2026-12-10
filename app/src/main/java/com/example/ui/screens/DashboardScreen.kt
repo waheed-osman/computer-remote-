@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -53,6 +54,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,6 +103,7 @@ fun DashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val scrollState = rememberScrollState()
+  var showWolGuideDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier =
@@ -202,20 +207,41 @@ fun DashboardScreen(
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Router,
-              contentDescription = null,
-              tint = ElectricCyan,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text = "بيانات الجهاز المستهدف (Windows 11)",
-              style = MaterialTheme.typography.titleMedium,
-              color = TextPrimary,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Router,
+                contentDescription = null,
+                tint = ElectricCyan,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "بيانات الجهاز المستهدف",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+              )
+            }
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = DeepCyanContainer,
+              border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f)),
+            ) {
+              CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                  text = "Windows 11",
+                  fontFamily = JetBrainsMonoFontFamily,
+                  fontSize = 11.sp,
+                  color = ElectricCyan,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
           }
 
           Row(
@@ -225,12 +251,12 @@ fun DashboardScreen(
             TelemetryMiniChip(
               label = "MAC",
               value = uiState.settings.macAddress,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1.25f),
             )
             TelemetryMiniChip(
-              label = "البث (Broadcast)",
+              label = "البث الشبكي",
               value = uiState.settings.broadcastIp,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(0.95f),
             )
           }
         }
@@ -300,9 +326,9 @@ fun DashboardScreen(
                 }
               }
 
-              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                  text = stringResource(R.string.action_wake_pc),
+                  text = "تشغيل الكمبيوتر",
                   style = MaterialTheme.typography.titleLarge,
                   color = TextPrimary,
                 )
@@ -314,6 +340,34 @@ fun DashboardScreen(
               }
             }
           }
+        }
+      }
+
+      // Wake-on-LAN Setup & Wireless Alternatives Tip Row
+      Surface(
+        onClick = { showWolGuideDialog = true },
+        shape = RoundedCornerShape(14.dp),
+        color = SlateCard.copy(alpha = 0.8f),
+        border = BorderStroke(1.dp, SlateBorder),
+        modifier = Modifier.fillMaxWidth().testTag("wol_guide_button"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.HelpOutline,
+            contentDescription = null,
+            tint = AmberWarning,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = "دليل تشغيل الكمبيوتر عن بُعد والحلول بدون كابل طويل",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            modifier = Modifier.weight(1f),
+          )
         }
       }
 
@@ -524,6 +578,58 @@ fun DashboardScreen(
       },
     )
   }
+
+  // Wake-on-LAN Wireless Alternatives & Windows 11 Setup Dialog
+  if (showWolGuideDialog) {
+    AlertDialog(
+      onDismissRequest = { showWolGuideDialog = false },
+      containerColor = SlateCard,
+      titleContentColor = TextPrimary,
+      textContentColor = TextSecondary,
+      title = {
+        Text(
+          text = "كيف يعمل التشغيل عن بُعد بدون كابل طويل؟",
+          style = MaterialTheme.typography.titleLarge,
+        )
+      },
+      text = {
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Text(
+            text = "1. كروت الواي فاي العادية تنقطع عنها الكهرباء عند إغلاق الجهاز (Shutdown)، لذلك تعمل خاصية Wake-on-LAN أساساً عبر منفذ Ethernet.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            text = "2. الحل الأسهل بدون تمديد كابل من الراوتر: ضع مقوي شبكة (Wi-Fi Extender) بجانب الكمبيوتر ووصّل بينهما بكابل LAN قصير جداً.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = ElectricCyan,
+          )
+          Text(
+            text = "3. بديل لاسلكي 100%: استخدم قابساً ذكياً (Smart Plug) مع تفعيل Restore on AC Power Loss في BIOS ليقلع الجهاز فور تشغيل الكهرباء.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            text = "4. في Windows 11: أوقف (Fast Startup / بدء التشغيل السريع) من خيارات الطاقة، وفعّل Wake on Magic Packet في خصائص كارت الشبكة، وتأكد من تفعيل Wake on LAN في BIOS.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = { showWolGuideDialog = false },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = DeepCyanContainer,
+              contentColor = ElectricCyan,
+            ),
+        ) {
+          Text("فهمت")
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -679,7 +785,10 @@ private fun ConnectionStatusCard(
             modifier = Modifier.size(20.dp),
           )
           Spacer(modifier = Modifier.width(8.dp))
-          Text(text = "فحص حالة السيرفر (Ping / HTTP)")
+          Text(
+            text = stringResource(R.string.action_check_status),
+            maxLines = 1,
+          )
         }
       }
     }
@@ -722,7 +831,7 @@ private fun TelemetryMiniChip(
         Text(
           text = value,
           fontFamily = JetBrainsMonoFontFamily,
-          fontSize = 12.sp,
+          fontSize = 11.sp,
           fontWeight = FontWeight.Medium,
           color = TextPrimary,
           maxLines = 1,

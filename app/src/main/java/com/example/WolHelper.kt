@@ -80,10 +80,12 @@ object WolHelper {
     context: Context,
     macAddress: String,
     broadcastIp: String,
+    localIp: String = "",
   ): WolResult =
     withContext(Dispatchers.IO) {
       val trimmedMac = macAddress.trim().uppercase()
       val trimmedBroadcast = broadcastIp.trim().ifEmpty { "192.168.1.255" }
+      val trimmedLocalIp = localIp.trim()
 
       if (!isValidMacAddress(trimmedMac)) {
         return@withContext WolResult(
@@ -117,8 +119,15 @@ object WolHelper {
         }
 
       var socket: DatagramSocket? = null
-      val sentPorts = mutableListOf<Int>()
+      val sentPorts = mutableSetOf<Int>()
       val errors = mutableListOf<String>()
+
+      val targetIps =
+        buildList {
+          add(trimmedBroadcast)
+          add("255.255.255.255")
+          if (isValidIpv4(trimmedLocalIp)) add(trimmedLocalIp)
+        }.distinct()
 
       try {
         try {
@@ -127,33 +136,43 @@ object WolHelper {
           // Proceed without lock if OS denies multicast lock on non-Wi-Fi interfaces
         }
 
-        val targetAddress = InetAddress.getByName(trimmedBroadcast)
         socket = DatagramSocket().apply {
           broadcast = true
           soTimeout = 3000
         }
 
-        for (port in listOf(WOL_PORT_PRIMARY, WOL_PORT_SECONDARY)) {
-          try {
-            val datagramPacket = DatagramPacket(payload, payload.size, targetAddress, port)
-            socket.send(datagramPacket)
-            sentPorts.add(port)
-          } catch (e: Exception) {
-            errors.add("منفذ $port: ${e.localizedMessage ?: "فشل الإرسال"}")
+        for (ip in targetIps) {
+          val targetAddress =
+            try {
+              InetAddress.getByName(ip)
+            } catch (_: Exception) {
+              continue
+            }
+          for (port in listOf(WOL_PORT_PRIMARY, WOL_PORT_SECONDARY)) {
+            repeat(2) {
+              try {
+                val datagramPacket = DatagramPacket(payload, payload.size, targetAddress, port)
+                socket.send(datagramPacket)
+                sentPorts.add(port)
+              } catch (e: Exception) {
+                errors.add("$ip:$port: ${e.localizedMessage ?: "فشل الإرسال"}")
+              }
+            }
           }
         }
 
         if (sentPorts.isNotEmpty()) {
+          val sortedPorts = sentPorts.sortedDescending()
           WolResult(
             success = true,
             message =
-              "تم إرسال حزمة التشغيل Magic Packet إلى $trimmedMac عبر $trimmedBroadcast (المنافذ: ${sentPorts.joinToString(" و ")})",
-            portsSent = sentPorts,
+              "تم إرسال حزمة التشغيل إلى $trimmedMac عبر ${targetIps.joinToString(" و ")} (منفذ ${sortedPorts.joinToString(" و ")})",
+            portsSent = sortedPorts,
           )
         } else {
           WolResult(
             success = false,
-            message = "فشل إرسال حزمة التشغيل: ${errors.joinToString(" | ")}",
+            message = "فشل إرسال حزمة التشغيل: ${errors.firstOrNull() ?: "تعذر الإرسال"}",
           )
         }
       } catch (e: Exception) {

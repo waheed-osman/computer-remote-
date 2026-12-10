@@ -355,13 +355,14 @@ private fun ModeToggleButton(
         width = 1.dp,
         color = if (selected) ElectricCyan.copy(alpha = 0.7f) else SlateBorder,
       ),
-    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
   ) {
     Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
     Spacer(modifier = Modifier.width(6.dp))
     Text(
       text = label,
       style = MaterialTheme.typography.labelLarge,
+      fontSize = 13.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

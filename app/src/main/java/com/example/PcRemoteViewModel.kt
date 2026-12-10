@@ -152,6 +152,7 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
           context = getApplication(),
           macAddress = currentSettings.macAddress,
           broadcastIp = currentSettings.broadcastIp,
+          localIp = currentSettings.localIp,
         )
       _uiState.update { it.copy(isSendingWol = false) }
       showFeedback(result.message, result.success)
