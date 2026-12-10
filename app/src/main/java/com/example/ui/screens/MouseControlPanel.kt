@@ -92,14 +92,14 @@ import com.example.ui.theme.VoidObsidian
  */
 @Composable
 fun DesktopMouseCursorPointer(modifier: Modifier = Modifier) {
-  Canvas(modifier = modifier.size(32.dp)) {
+  Canvas(modifier = modifier.size(38.dp)) {
     val w = size.width
     val h = size.height
 
     // Soft cyan beacon at pointer tip (top-left hot spot)
     drawCircle(
-      color = ElectricCyan.copy(alpha = 0.28f),
-      radius = w * 0.22f,
+      color = ElectricCyan.copy(alpha = 0.35f),
+      radius = w * 0.24f,
       center = androidx.compose.ui.geometry.Offset(w * 0.12f, h * 0.12f),
     )
 
@@ -115,22 +115,22 @@ fun DesktopMouseCursorPointer(modifier: Modifier = Modifier) {
         close()
       }
 
-    // Dark outline for contrast on white Windows Explorer windows
+    // Thick dark outline for contrast on white Windows Explorer windows
     drawPath(
       path = arrowPath,
       color = Color(0xFF070B14),
-      style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+      style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
-    // Bright cyan-white cursor body
+    // Bright white cursor body
     drawPath(
       path = arrowPath,
-      color = Color(0xFFF8FAFC),
+      color = Color.White,
     )
     // Crisp cyan inner accent border
     drawPath(
       path = arrowPath,
       color = ElectricCyan,
-      style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+      style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
   }
 }

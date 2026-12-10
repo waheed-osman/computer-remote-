@@ -63,7 +63,7 @@ data class PcRemoteUiState(
   val isRefreshingFrame: Boolean = false,
   val activeShortcut: PcShortcut? = null,
   val mouseSensitivity: Float = 1.8f,
-  val showQuickMouseOverlay: Boolean = false,
+  val showQuickMouseOverlay: Boolean = true,
   val cursorNormalizedX: Float = 0.5f,
   val cursorNormalizedY: Float = 0.5f,
   val isSendingText: Boolean = false,
@@ -90,6 +90,7 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
   private var moveFlushJob: Job? = null
   private var pendingDx: Float = 0f
   private var pendingDy: Float = 0f
+  private var didWarnMissingMoveEndpoint = false
 
   init {
     viewModelScope.launch {
@@ -122,7 +123,8 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
       it.copy(
         remoteViewMode = mode,
         currentScreen = AppScreen.REMOTE_SCREEN,
-        showQuickMouseOverlay = mode == RemoteViewMode.MOUSE_TOUCHPAD,
+        showQuickMouseOverlay =
+          mode == RemoteViewMode.MOUSE_TOUCHPAD || mode == RemoteViewMode.SCREEN_STREAM,
       )
     }
     if (shouldStreamScreen(AppScreen.REMOTE_SCREEN, mode)) {
@@ -136,7 +138,8 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
     _uiState.update {
       it.copy(
         remoteViewMode = mode,
-        showQuickMouseOverlay = mode == RemoteViewMode.MOUSE_TOUCHPAD,
+        showQuickMouseOverlay =
+          mode == RemoteViewMode.MOUSE_TOUCHPAD || mode == RemoteViewMode.SCREEN_STREAM,
       )
     }
     if (shouldStreamScreen(_uiState.value.currentScreen, mode)) {
@@ -366,7 +369,17 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
         pendingDx = 0f
         pendingDy = 0f
         if (dx != 0 || dy != 0) {
-          PcApiClient.sendMouseMove(_uiState.value.settings, dx, dy)
+          val moveResult = PcApiClient.sendMouseMove(_uiState.value.settings, dx, dy)
+          if (!moveResult.success && !didWarnMissingMoveEndpoint) {
+            didWarnMissingMoveEndpoint = true
+            val hint =
+              if (moveResult.httpStatusCode == 404) {
+                "ملاحظة: سيرفر الكمبيوتر لا يدعم /mouse/move بعد؛ استخدم النقر أو حدّث كود السيرفر من الإعدادات."
+              } else {
+                moveResult.message
+              }
+            showFeedback(hint, false)
+          }
         }
       }
   }
