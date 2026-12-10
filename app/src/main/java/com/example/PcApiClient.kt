@@ -34,6 +34,20 @@ enum class PcShortcut(
   ALT_TAB("alt_tab", "/key", "تبديل النوافذ Alt+Tab"),
   START_LOCAL_SERVER("start_server", "/start-server", "تشغيل السيرفر المحلي"),
   CLOSE_WINDOW("alt_f4", "/key", "إغلاق النافذة"),
+  WIN_KEY("win", "/key", "قائمة ابدأ"),
+  ESC("esc", "/key", "Esc"),
+  BACKSPACE("backspace", "/key", "حذف"),
+  SPACE("space", "/key", "مسافة"),
+  ARROW_UP("up", "/key", "سهم أعلى"),
+  ARROW_DOWN("down", "/key", "سهم أسفل"),
+  ARROW_LEFT("left", "/key", "سهم يسار"),
+  ARROW_RIGHT("right", "/key", "سهم يمين"),
+  VOLUME_UP("volume_up", "/media", "رفع الصوت"),
+  VOLUME_DOWN("volume_down", "/media", "خفض الصوت"),
+  VOLUME_MUTE("mute", "/media", "كتم الصوت"),
+  LOCK_PC("lock", "/system", "قفل الشاشة"),
+  SLEEP_PC("sleep", "/system", "وضع السكون"),
+  RESTART_PC("restart", "/system", "إعادة التشغيل"),
 }
 
 data class NetworkEnvironmentInfo(
@@ -299,63 +313,175 @@ object PcApiClient {
     }
 
   /**
-   * Sends keyboard or Windows action shortcuts (Enter, Alt+Tab, Start Local Server, Close Window, Refresh).
+   * Moves the remote mouse cursor relatively by (dx, dy) pixels from the touchpad.
+   */
+  suspend fun sendMouseMove(
+    settings: PcSettings,
+    dx: Int,
+    dy: Int,
+  ): CommandResult =
+    withContext(Dispatchers.IO) {
+      val base = settings.baseUrl.trimEnd('/')
+      val url = "$base/mouse/move?dx=$dx&dy=$dy"
+      val jsonBody = """{"dx":$dx,"dy":$dy}"""
+      executePostWithGetFallback(
+        url = url,
+        jsonPayload = jsonBody,
+        successMessage = "تم تحريك الماوس ($dx, $dy)",
+        failurePrefix = "تعذر تحريك الماوس",
+      )
+    }
+
+  /**
+   * Sends a vertical mouse wheel scroll delta (positive = up, negative = down) to the Windows server.
+   */
+  suspend fun sendMouseScroll(
+    settings: PcSettings,
+    deltaY: Int,
+  ): CommandResult =
+    withContext(Dispatchers.IO) {
+      val base = settings.baseUrl.trimEnd('/')
+      val url = "$base/mouse/scroll?dy=$deltaY"
+      val jsonBody = """{"dy":$deltaY}"""
+      executePostWithGetFallback(
+        url = url,
+        jsonPayload = jsonBody,
+        successMessage = "تم التمرير",
+        failurePrefix = "تعذر التمرير",
+      )
+    }
+
+  /**
+   * Sends a mouse button click (left, right, or double-click) at the current cursor position.
+   */
+  suspend fun sendMouseButtonClick(
+    settings: PcSettings,
+    button: String = "left",
+    doubleClick: Boolean = false,
+  ): CommandResult =
+    withContext(Dispatchers.IO) {
+      val base = settings.baseUrl.trimEnd('/')
+      val url = "$base/click?button=$button&double=$doubleClick"
+      val jsonBody = """{"button":"$button","double":$doubleClick}"""
+      val label =
+        when {
+          doubleClick -> "نقر مزدوج"
+          button == "right" -> "نقرة زر أيمن"
+          else -> "نقرة زر أيسر"
+        }
+      executePostWithGetFallback(
+        url = url,
+        jsonPayload = jsonBody,
+        successMessage = "تم تنفيذ: $label",
+        failurePrefix = "فشل تنفيذ $label",
+      )
+    }
+
+  /**
+   * Sends typed text from the phone keyboard to the Windows PC.
+   */
+  suspend fun sendTypedText(
+    settings: PcSettings,
+    text: String,
+  ): CommandResult =
+    withContext(Dispatchers.IO) {
+      val base = settings.baseUrl.trimEnd('/')
+      val encoded = java.net.URLEncoder.encode(text, "UTF-8")
+      val escapedJson =
+        text
+          .replace("\\", "\\\\")
+          .replace("\"", "\\\"")
+          .replace("\n", "\\n")
+          .replace("\r", "")
+      val url = "$base/type?text=$encoded"
+      val jsonBody = """{"text":"$escapedJson"}"""
+      executePostWithGetFallback(
+        url = url,
+        jsonPayload = jsonBody,
+        successMessage = "تم إرسال النص إلى الكمبيوتر",
+        failurePrefix = "تعذر إرسال النص",
+      )
+    }
+
+  /**
+   * Sends keyboard, media, or Windows system shortcuts.
    */
   suspend fun sendShortcut(settings: PcSettings, shortcut: PcShortcut): CommandResult =
     withContext(Dispatchers.IO) {
       val base = settings.baseUrl.trimEnd('/')
       val url =
-        if (shortcut == PcShortcut.REFRESH_SCREEN || shortcut == PcShortcut.START_LOCAL_SERVER) {
-          "$base${shortcut.endpointPath}?action=${shortcut.commandKey}"
-        } else {
-          "$base${shortcut.endpointPath}?key=${shortcut.commandKey}"
+        when (shortcut) {
+          PcShortcut.REFRESH_SCREEN,
+          PcShortcut.START_LOCAL_SERVER,
+          PcShortcut.VOLUME_UP,
+          PcShortcut.VOLUME_DOWN,
+          PcShortcut.VOLUME_MUTE,
+          PcShortcut.LOCK_PC,
+          PcShortcut.SLEEP_PC,
+          PcShortcut.RESTART_PC -> "$base${shortcut.endpointPath}?action=${shortcut.commandKey}"
+          else -> "$base${shortcut.endpointPath}?key=${shortcut.commandKey}"
         }
 
-      val jsonBody =
-        """{"key":"${shortcut.commandKey}","action":"${shortcut.commandKey}"}"""
-          .toRequestBody(jsonMediaType)
-
-      try {
-        val request = Request.Builder().url(url).post(jsonBody).build()
-        commandClient.newCall(request).execute().use { response ->
-          if (response.isSuccessful) {
-            CommandResult(
-              success = true,
-              message = "تم تنفيذ: ${shortcut.arabicLabel}",
-              httpStatusCode = response.code,
-            )
-          } else if (response.code == 405) {
-            val getReq = Request.Builder().url(url).get().build()
-            commandClient.newCall(getReq).execute().use { retry ->
-              if (retry.isSuccessful) {
-                CommandResult(
-                  success = true,
-                  message = "تم تنفيذ: ${shortcut.arabicLabel}",
-                  httpStatusCode = retry.code,
-                )
-              } else {
-                CommandResult(
-                  success = false,
-                  message = "فشل تنفيذ ${shortcut.arabicLabel} (HTTP ${retry.code})",
-                  httpStatusCode = retry.code,
-                )
-              }
-            }
-          } else {
-            CommandResult(
-              success = false,
-              message = "فشل تنفيذ ${shortcut.arabicLabel} (HTTP ${response.code})",
-              httpStatusCode = response.code,
-            )
-          }
-        }
-      } catch (e: Exception) {
-        CommandResult(
-          success = false,
-          message = "تعذر إرسال الأمر (${shortcut.arabicLabel}): ${e.localizedMessage ?: "خطأ شبكة"}",
-        )
-      }
+      val jsonBody = """{"key":"${shortcut.commandKey}","action":"${shortcut.commandKey}"}"""
+      executePostWithGetFallback(
+        url = url,
+        jsonPayload = jsonBody,
+        successMessage = "تم تنفيذ: ${shortcut.arabicLabel}",
+        failurePrefix = "فشل تنفيذ ${shortcut.arabicLabel}",
+      )
     }
+
+  private fun executePostWithGetFallback(
+    url: String,
+    jsonPayload: String,
+    successMessage: String,
+    failurePrefix: String,
+  ): CommandResult {
+    return try {
+      val request =
+        Request.Builder()
+          .url(url)
+          .post(jsonPayload.toRequestBody(jsonMediaType))
+          .build()
+      commandClient.newCall(request).execute().use { response ->
+        if (response.isSuccessful) {
+          CommandResult(
+            success = true,
+            message = successMessage,
+            httpStatusCode = response.code,
+          )
+        } else if (response.code == 405) {
+          val getReq = Request.Builder().url(url).get().build()
+          commandClient.newCall(getReq).execute().use { retry ->
+            if (retry.isSuccessful) {
+              CommandResult(
+                success = true,
+                message = successMessage,
+                httpStatusCode = retry.code,
+              )
+            } else {
+              CommandResult(
+                success = false,
+                message = "$failurePrefix (HTTP ${retry.code})",
+                httpStatusCode = retry.code,
+              )
+            }
+          }
+        } else {
+          CommandResult(
+            success = false,
+            message = "$failurePrefix (HTTP ${response.code})",
+            httpStatusCode = response.code,
+          )
+        }
+      }
+    } catch (e: Exception) {
+      CommandResult(
+        success = false,
+        message = "$failurePrefix: ${e.localizedMessage ?: "خطأ في الاتصال"}",
+      )
+    }
+  }
 
   /**
    * Fetches a single snapshot frame from the screen URL (useful for manual refresh).

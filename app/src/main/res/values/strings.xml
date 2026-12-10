@@ -15,7 +15,9 @@
     <string name="confirm_shutdown">تأكيد الإغلاق</string>
     <string name="cancel">إلغاء</string>
     <string name="mode_screen_stream">الشاشة الحية</string>
+    <string name="mode_mouse_control">الماوس والتحكم</string>
     <string name="mode_web_panel">لوحة الويب</string>
+    <string name="action_open_mouse">الماوس والتحكم بالكمبيوتر</string>
     <string name="shortcut_refresh">تحديث الشاشة</string>
     <string name="shortcut_enter">Enter</string>
     <string name="shortcut_alt_tab">Alt+Tab</string>

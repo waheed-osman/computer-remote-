@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tab
@@ -114,6 +115,12 @@ fun RemoteScreenView(
   onBack: () -> Unit,
   onSwitchMode: (RemoteViewMode) -> Unit,
   onDesktopClick: (normalizedX: Float, normalizedY: Float, isRightClick: Boolean) -> Unit,
+  onTrackpadMove: (Float, Float) -> Unit,
+  onTrackpadScroll: (Int) -> Unit,
+  onMouseButton: (button: String, doubleClick: Boolean) -> Unit,
+  onSendTypedText: (String) -> Unit,
+  onSensitivityChange: (Float) -> Unit,
+  onToggleQuickMouseOverlay: () -> Unit,
   onSendShortcut: (PcShortcut) -> Unit,
   onRefreshFrame: () -> Unit,
   modifier: Modifier = Modifier,
@@ -162,10 +169,11 @@ fun RemoteScreenView(
               CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
                   text =
-                    if (uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM) {
-                      uiState.settings.screenStreamUrl
-                    } else {
-                      uiState.settings.webPanelUrl
+                    when (uiState.remoteViewMode) {
+                      RemoteViewMode.SCREEN_STREAM -> uiState.settings.screenStreamUrl
+                      RemoteViewMode.MOUSE_TOUCHPAD ->
+                        "${uiState.settings.localIp}:${uiState.settings.port} (Mouse & Control)"
+                      RemoteViewMode.WEB_CONTROL_PANEL -> uiState.settings.webPanelUrl
                     },
                   fontFamily = JetBrainsMonoFontFamily,
                   fontSize = 11.sp,
@@ -222,7 +230,7 @@ fun RemoteScreenView(
         // Mode Switcher Row
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           ModeToggleButton(
             selected = uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM,
@@ -232,11 +240,18 @@ fun RemoteScreenView(
             modifier = Modifier.weight(1f).testTag("mode_screen_stream_button"),
           )
           ModeToggleButton(
+            selected = uiState.remoteViewMode == RemoteViewMode.MOUSE_TOUCHPAD,
+            label = stringResource(R.string.mode_mouse_control),
+            icon = Icons.Rounded.Mouse,
+            onClick = { onSwitchMode(RemoteViewMode.MOUSE_TOUCHPAD) },
+            modifier = Modifier.weight(1.1f).testTag("mode_mouse_touchpad_button"),
+          )
+          ModeToggleButton(
             selected = uiState.remoteViewMode == RemoteViewMode.WEB_CONTROL_PANEL,
             label = stringResource(R.string.mode_web_panel),
             icon = Icons.Rounded.Language,
             onClick = { onSwitchMode(RemoteViewMode.WEB_CONTROL_PANEL) },
-            modifier = Modifier.weight(1f).testTag("mode_web_panel_button"),
+            modifier = Modifier.weight(0.95f).testTag("mode_web_panel_button"),
           )
         }
       }
@@ -257,6 +272,32 @@ fun RemoteScreenView(
             onDesktopClick = onDesktopClick,
             onRefreshFrame = onRefreshFrame,
             onSwitchToWebPanel = { onSwitchMode(RemoteViewMode.WEB_CONTROL_PANEL) },
+          )
+
+          androidx.compose.animation.AnimatedVisibility(
+            visible = uiState.showQuickMouseOverlay,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+          ) {
+            QuickMouseOverlayCard(
+              onTrackpadMove = onTrackpadMove,
+              onMouseButton = onMouseButton,
+              onClose = onToggleQuickMouseOverlay,
+            )
+          }
+        }
+        RemoteViewMode.MOUSE_TOUCHPAD -> {
+          MouseControlPanel(
+            mouseSensitivity = uiState.mouseSensitivity,
+            isSendingText = uiState.isSendingText,
+            activeShortcut = uiState.activeShortcut,
+            onSensitivityChange = onSensitivityChange,
+            onTrackpadMove = onTrackpadMove,
+            onTrackpadScroll = onTrackpadScroll,
+            onMouseButton = onMouseButton,
+            onSendTypedText = onSendTypedText,
+            onSendShortcut = onSendShortcut,
           )
         }
         RemoteViewMode.WEB_CONTROL_PANEL -> {
@@ -286,6 +327,18 @@ fun RemoteScreenView(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          if (uiState.remoteViewMode == RemoteViewMode.SCREEN_STREAM) {
+            ShortcutActionButton(
+              label = if (uiState.showQuickMouseOverlay) "إخفاء الماوس" else "زر الماوس",
+              icon = Icons.Rounded.Mouse,
+              isLoading = false,
+              accentColor = ElectricCyan,
+              containerColor =
+                if (uiState.showQuickMouseOverlay) DeepCyanContainer else SlateCardElevated,
+              onClick = onToggleQuickMouseOverlay,
+              testTag = "toggle_quick_mouse_overlay_button",
+            )
+          }
           ShortcutActionButton(
             label = stringResource(R.string.shortcut_refresh),
             icon = Icons.Rounded.Refresh,
@@ -355,14 +408,14 @@ private fun ModeToggleButton(
         width = 1.dp,
         color = if (selected) ElectricCyan.copy(alpha = 0.7f) else SlateBorder,
       ),
-    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
   ) {
-    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
-    Spacer(modifier = Modifier.width(6.dp))
+    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+    Spacer(modifier = Modifier.width(4.dp))
     Text(
       text = label,
       style = MaterialTheme.typography.labelLarge,
-      fontSize = 13.sp,
+      fontSize = 12.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

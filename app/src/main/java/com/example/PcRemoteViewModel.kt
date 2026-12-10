@@ -20,6 +20,7 @@ enum class AppScreen {
 
 enum class RemoteViewMode {
   SCREEN_STREAM,
+  MOUSE_TOUCHPAD,
   WEB_CONTROL_PANEL,
 }
 
@@ -61,6 +62,9 @@ data class PcRemoteUiState(
   val lastFrameTimestampMs: Long? = null,
   val isRefreshingFrame: Boolean = false,
   val activeShortcut: PcShortcut? = null,
+  val mouseSensitivity: Float = 1.8f,
+  val showQuickMouseOverlay: Boolean = false,
+  val isSendingText: Boolean = false,
   val tapMarker: TapMarker? = null,
   val feedback: ActionFeedback? = null,
 )
@@ -81,6 +85,9 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
   private var streamJob: Job? = null
   private var feedbackJob: Job? = null
   private var tapMarkerJob: Job? = null
+  private var moveFlushJob: Job? = null
+  private var pendingDx: Float = 0f
+  private var pendingDy: Float = 0f
 
   init {
     viewModelScope.launch {
@@ -105,6 +112,15 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun openRemoteScreenInMode(mode: RemoteViewMode) {
+    _uiState.update { it.copy(remoteViewMode = mode, currentScreen = AppScreen.REMOTE_SCREEN) }
+    if (mode == RemoteViewMode.SCREEN_STREAM) {
+      startScreenStream()
+    } else {
+      stopScreenStream()
+    }
+  }
+
   fun setRemoteViewMode(mode: RemoteViewMode) {
     _uiState.update { it.copy(remoteViewMode = mode) }
     if (_uiState.value.currentScreen == AppScreen.REMOTE_SCREEN &&
@@ -114,6 +130,14 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
     } else {
       stopScreenStream()
     }
+  }
+
+  fun toggleQuickMouseOverlay() {
+    _uiState.update { it.copy(showQuickMouseOverlay = !it.showQuickMouseOverlay) }
+  }
+
+  fun setMouseSensitivity(value: Float) {
+    _uiState.update { it.copy(mouseSensitivity = value.coerceIn(0.8f, 3.5f)) }
   }
 
   fun refreshNetworkStatus() {
@@ -294,6 +318,55 @@ class PcRemoteViewModel(application: Application) : AndroidViewModel(application
       if (!result.success) {
         showFeedback(result.message, false)
       }
+    }
+  }
+
+  fun onTrackpadMove(dxPixels: Float, dyPixels: Float) {
+    val speed = _uiState.value.mouseSensitivity
+    pendingDx += dxPixels * speed
+    pendingDy += dyPixels * speed
+    if (moveFlushJob?.isActive == true) return
+    moveFlushJob =
+      viewModelScope.launch {
+        delay(45L)
+        val dx = pendingDx.toInt()
+        val dy = pendingDy.toInt()
+        pendingDx = 0f
+        pendingDy = 0f
+        if (dx != 0 || dy != 0) {
+          PcApiClient.sendMouseMove(_uiState.value.settings, dx, dy)
+        }
+      }
+  }
+
+  fun onTrackpadScroll(deltaY: Int) {
+    val settings = _uiState.value.settings
+    viewModelScope.launch {
+      val result = PcApiClient.sendMouseScroll(settings, deltaY)
+      if (!result.success) {
+        showFeedback(result.message, false)
+      }
+    }
+  }
+
+  fun sendMouseButton(button: String, doubleClick: Boolean = false) {
+    val settings = _uiState.value.settings
+    viewModelScope.launch {
+      val result = PcApiClient.sendMouseButtonClick(settings, button, doubleClick)
+      if (!result.success) {
+        showFeedback(result.message, false)
+      }
+    }
+  }
+
+  fun sendTypedText(text: String) {
+    if (text.isBlank()) return
+    val settings = _uiState.value.settings
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSendingText = true) }
+      val result = PcApiClient.sendTypedText(settings, text)
+      _uiState.update { it.copy(isSendingText = false) }
+      showFeedback(result.message, result.success)
     }
   }
 

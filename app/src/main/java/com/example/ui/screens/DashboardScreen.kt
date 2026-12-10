@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Router
@@ -96,6 +97,7 @@ fun DashboardScreen(
   onCheckHealth: () -> Unit,
   onWakeOnLan: () -> Unit,
   onOpenRemoteScreen: () -> Unit,
+  onOpenMouseControl: () -> Unit,
   onRequestShutdown: () -> Unit,
   onConfirmShutdown: () -> Unit,
   onDismissShutdown: () -> Unit,
@@ -425,6 +427,65 @@ fun DashboardScreen(
             imageVector = Icons.Rounded.TouchApp,
             contentDescription = null,
             tint = Color(0xFF38BDF8),
+          )
+        }
+      }
+
+      // Primary Hero Action 2B: Wireless Mouse & PC Control
+      Button(
+        onClick = onOpenMouseControl,
+        shape = RoundedCornerShape(22.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SlateCardElevated,
+            contentColor = TextPrimary,
+          ),
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f)),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+        modifier = Modifier.fillMaxWidth().testTag("open_mouse_control_button"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(DeepCyanContainer)
+                .border(1.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Mouse,
+              contentDescription = null,
+              tint = ElectricCyan,
+              modifier = Modifier.size(28.dp),
+            )
+          }
+
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.action_open_mouse),
+              style = MaterialTheme.typography.titleMedium,
+              color = TextPrimary,
+            )
+            Text(
+              text = "لوحة لمس لتحريك الماوس، النقر والتمرير، الكيبورد، الصوت وقفل الجهاز",
+              style = MaterialTheme.typography.bodyMedium,
+              color = TextSecondary,
+            )
+          }
+
+          Icon(
+            imageVector = Icons.Rounded.Mouse,
+            contentDescription = null,
+            tint = ElectricCyan,
           )
         }
       }
